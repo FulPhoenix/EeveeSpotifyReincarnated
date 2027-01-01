@@ -11,6 +11,7 @@ extension EeveeLyricsSettingsViewModel {
                 }
                 
                 if url.host == "lrclib.net" {
+                    LrclibLyricsRepository.shared.apiUrl = urlString
                     return Just(.originalURL).eraseToAnyPublisher()
                 }
                 
@@ -25,7 +26,31 @@ extension EeveeLyricsSettingsViewModel {
             .switchToLatest()
             .receive(on: DispatchQueue.main)
             .assign(to: &$lrclibURLState)
-        
+
+        // Saved lyrics belong to the options they were fetched with.
+        $lyricsOptions
+            .map(\.downloadOptions)
+            .removeDuplicates()
+            .dropFirst()
+            .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)
+            .sink { _ in
+                LyricsNotFoundStore.shared.resetForLookupOptionsChange()
+                NativeOfflineLyrics.shared.reconcileAll()
+                EeveeOfflineLyricsDownloader.shared.refreshForCurrentSource(userInitiated: true)
+            }
+            .store(in: &cancellables)
+
+        // Cascade changes touch no hook-group activation (the walk is consulted at delivery time), so unlike
+        // a source change they need no restart.
+        $lyricsCascade
+            .dropFirst()
+            .removeDuplicates()
+            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+            .sink { _ in
+                invalidateLyricsForSourceChange()
+            }
+            .store(in: &cancellables)
+
         $lyricsSource
             .dropFirst()
             .sink { [weak self] newSource in
@@ -37,10 +62,14 @@ extension EeveeLyricsSettingsViewModel {
                 
                 UserDefaults.lyricsSource = newSource
 
-                // Everything cached for the old provider (prefetch, custom lyrics
-                // view data) must go, or revisiting a song
-                // would keep serving the old provider's lyrics.
+                // Everything cached for the old provider (prefetch, custom lyrics view data) must go, or
+                // revisiting a song would keep serving the old provider's lyrics.
                 invalidateLyricsForSourceChange()
+
+                // Queue the new provider's text for every saved track; offline the
+                // old provider's text stays visible until each one is replaced.
+                NativeOfflineLyrics.shared.reconcileAll()
+                EeveeOfflineLyricsDownloader.shared.refreshForCurrentSource(userInitiated: true)
 
                 // Spotify keeps its own copy of lyrics it already loaded, which the tweak
                 // can't clear, so the new source is only used everywhere after a restart.

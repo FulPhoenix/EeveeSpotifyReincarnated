@@ -3,6 +3,26 @@ import UIKit
 
 private var shouldOverrideLocalTrackURI = false
 
+// 9.1.x+ counterpart of SPTPlayerTrackHook's metadata() forcing, below.
+class SPTPlayerTrackAvailabilityHook: ClassHook<NSObject> {
+    typealias Group = LyricsAvailabilityGroup
+    static let targetName = "SPTPlayerTrack"
+
+    // NSDictionary, not [String: String], for the same reason as SPTPlayerTrackLyricsAvailabilityHook: track
+    // metadata is read very often, and a Swift dictionary would be bridged in and out on every call.
+    func metadata() -> NSDictionary {
+        let meta = orig.metadata()
+        let current = meta["has_lyrics"]
+        // Already true (some builds answer with a number, not the string "true"): return the original
+        // dictionary untouched — this method is read on every playback tick, so it must not copy for a no-op.
+        if let text = current as? String, text == "true" { return meta }
+        if let number = current as? NSNumber, number.boolValue { return meta }
+        guard let marked = meta.mutableCopy() as? NSMutableDictionary else { return meta }
+        marked["has_lyrics"] = "true"
+        return marked
+    }
+}
+
 // SPTPlayerTrack metadata hooks not compatible with 9.1.x
 class SPTPlayerTrackHook: ClassHook<NSObject> {
     typealias Group = LyricsErrorHandlingGroup  // Not activated for 9.1.x
@@ -73,6 +93,11 @@ class NPVScrollViewControllerV91Hook: ClassHook<NSObject> {
 
     func viewWillAppear(_ animated: Bool) {
         shouldOverrideLocalTrackURI = true
+        // F3 (design §3.9, firing point P3): if the NPV opens before the track-change job started, start it
+        // now — the request-first fallback behind P1.
+        if let trackId = KaraokePlaybackTracker.shared.currentTrackId() {
+            CascadeJobCenter.shared.ensureJob(trackId: trackId)
+        }
         orig.viewWillAppear(animated)
     }
     

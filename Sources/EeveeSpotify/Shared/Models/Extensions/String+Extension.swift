@@ -1,6 +1,12 @@
-import Foundation 
+import Foundation
 import UIKit
 import NaturalLanguage
+
+/// `.localized` for Pixie's Objective-C code (SAPLocalized), which looks it up by this name.
+@_cdecl("EeveeLocalizedString")
+public func eeveeLocalizedString(_ key: NSString) -> NSString {
+    (key as String).localized as NSString
+}
 
 extension String {
     static func ~= (lhs: String, rhs: String) -> Bool {
@@ -25,12 +31,15 @@ extension String {
     }
 
     var strippedTrackTitle: String {
-        String(
-            self
-            .removeMatches("\\(.*\\)")
-            .removeMatches("- .*")
-            .trimmingCharacters(in: .whitespaces)
-        )
+        // One pair of brackets at a time, so "(You Gotta) Fight For Your Right (To Party)" keeps its middle.
+        var title = self
+        while true {
+            let next = title.removeMatches("\\([^()]*\\)|\\[[^\\[\\]]*\\]")
+            if next == title { break }
+            title = next
+        }
+        title = title.removeMatches("- .*").trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? self.trimmingCharacters(in: .whitespaces) : title
     }
 
     var isHex: Bool {
